@@ -10,7 +10,7 @@ import {
   getDevNames,
   renderProfileMarkdown,
 } from "../core/profiler";
-import { shallowClone } from "../core/git";
+import { withStore } from "../core/git";
 import type { ParsedArgs } from "../cli";
 
 export default async function run(args: ParsedArgs): Promise<void> {
@@ -38,23 +38,23 @@ export default async function run(args: ParsedArgs): Promise<void> {
 
   for (const project of projectNames) {
     try {
-      // If contributions don't exist locally, clone the remote repo
-      let effectiveContribDir = contributionsDir;
-      let effectiveMergedDir = mergedDir;
-      let effectiveProfilesDir = profilesDir;
+      // Profile output always goes to the current working directory's profiles/ dir
+      const generate = (contribDir: string, mergedFrom: string) =>
+        profileProject(project, contribDir, mergedFrom, profilesDir, devFilter, format, args.dryRun);
 
+      // If contributions don't exist locally, read them from the remote repo
       if (!existsSync(join(contributionsDir, project)) && !args.contributionsDir) {
         const projConfig = config.projects[project];
         if (projConfig?.remote) {
-          logger.info(`Contributions not found locally, cloning repo for "${project}"...`);
-          const repoDir = await shallowClone(projConfig.remote);
-          effectiveContribDir = join(repoDir, "contributions");
-          effectiveMergedDir = join(repoDir, "merged");
-          // Keep profile output in the current working directory's profiles/ dir.
+          logger.info(`Contributions not found locally, reading the store of "${project}"...`);
+          await withStore(config, projConfig.remote, (repoDir) =>
+            generate(join(repoDir, "contributions"), join(repoDir, "merged")),
+          );
+          continue;
         }
       }
 
-      await profileProject(project, effectiveContribDir, effectiveMergedDir, effectiveProfilesDir, devFilter, format, args.dryRun);
+      await generate(contributionsDir, mergedDir);
     } catch (err) {
       logger.error(`Profile generation failed for "${project}"`, { error: String(err) });
     }

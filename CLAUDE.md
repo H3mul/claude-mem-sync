@@ -61,7 +61,7 @@ src/
     filter.ts             — OR-based filter: type/keyword/tag matching
     scoring.ts            — Eviction scoring (hook mode + passive mode)
     merger.ts             — Dedup + cap enforcement with eviction
-    git.ts                — Git operations via spawnCommand (array args, NO shell); HTTPS or SSH clone URLs; non-interactive env for scheduled runs
+    git.ts                — Git operations via spawnCommand (array args, NO shell); HTTPS or SSH clone URLs; non-interactive env for scheduled runs; `withStore` (temporary or managed checkout)
     scheduler.ts          — Cross-platform systemd/cron/launchd/schtasks generation (weekly, daily, hourly)
     export-delta.ts       — exportMode selection: snapshot (skip if unchanged) or delta
     profiler.ts           — Profile computation from contribution/merged files
@@ -105,7 +105,8 @@ tests/
   profiler.test.ts        — Profile generation and team aggregates
   distiller.test.ts       — Distillation prompt building, response parsing, config schemas
   helpers/test-db.ts      — In-memory DB factory with claude-mem schema + FTS5
-  integration/            — export, import, ci-merge pipeline tests
+  helpers/store-sandbox.ts — Scratch HOME + local bare repos to run the real CLI (`MEM_SYNC_TEST_CLI="node dist/cli.js"` tests the build on Node)
+  integration/            — export, import, ci-merge pipeline tests; store-checkout runs the CLI end to end
 ```
 
 ## Commands
@@ -133,13 +134,13 @@ tests/
 
 ```bash
 bun install              # Install deps
-bun test                 # Run all tests (173 tests, ~100ms)
+bun test                 # Run all tests (~15s; the store-checkout tests run git)
 bun test --watch         # Watch mode
 bunx tsc --noEmit        # Type check
 bun src/cli.ts --help    # CLI smoke test
 ```
 
-**Test structure**: Unit tests for filter/scoring/merger/config modules + integration tests for export/import/ci-merge pipelines. Tests use in-memory SQLite (`:memory:`) — no file I/O or network calls.
+**Test structure**: Unit tests for filter/scoring/merger/config modules + integration tests for export/import/ci-merge pipelines. Tests use in-memory SQLite (`:memory:`), except `store-checkout.test.ts`, which runs the CLI in a scratch HOME. No network calls.
 
 ## Key design decisions
 
@@ -176,8 +177,9 @@ Key paths:
 - `~/.claude-mem-sync/access.db` — tracking database
 - `~/.claude-mem-sync/logs/` — log files
 - `~/.claude-mem/claude-mem.db` — claude-mem's DB (default path, configurable)
+- `~/.claude-mem-sync/repos/` — managed store checkouts plus their lock files (tool-owned, reset on every run)
 
-Notable options: `global.exportMode` (`snapshot` default | `delta` — delta weakens passive diffusion), `global.exportSchedule` (`day:HH:MM` | `hourly[:MM]`, validated at load), `remote.protocol` (`https` | `ssh`). On Linux `schedule install` prefers systemd user timers (pinning the running install) and falls back to cron.
+Notable options: `global.consistentStoreCheckout` (absent = `false` = temporary clones; `init` writes `true` = one managed checkout per store), `global.exportMode` (`snapshot` default | `delta` — delta weakens passive diffusion), `global.exportSchedule` (`day:HH:MM` | `hourly[:MM]`, validated at load), `remote.protocol` (`https` | `ssh`). On Linux `schedule install` prefers systemd user timers (pinning the running install) and falls back to cron.
 
 New config sections (under `global`):
 ```json
@@ -211,6 +213,8 @@ Output directories:
 9. **The hook must never block Claude** — 5s timeout, all errors caught silently, nothing written to stdout (stdout goes back to Claude Code)
 10. **Composite dedup key** is `memory_session_id + title + created_at_epoch` via `dedupKey()` in `src/core/merger.ts` — never re-implement it, never use the `id` field for dedup (differs across machines)
 11. **Keep deps minimal** — Zod (required), better-sqlite3 (optional, Node.js only)
+
+12. **Get a store checkout only through `withStore()`** in `src/core/git.ts` — it cleans up temporary clones and locks the managed checkout. The dashboard is the one exception (it keeps uncommitted feedback in its own checkout)
 
 ## Specs and docs
 

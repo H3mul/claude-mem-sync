@@ -1,12 +1,12 @@
 import { join } from "path";
-import { mkdirSync, writeFileSync, rmSync } from "fs";
-import { loadConfig, resolveProjectConfig, getEnabledProjects } from "../core/config";
+import { mkdirSync, writeFileSync } from "fs";
+import { loadConfig, resolveProjectConfig, getEnabledProjects, groupByStore } from "../core/config";
 import { openMemDb, queryObservations, epochToIsoString } from "../core/mem-db";
 import { openAccessDb, logExport } from "../core/access-db";
 import { matchesFilter } from "../core/filter";
 import { selectForExport } from "../core/export-delta";
 import {
-  shallowClone,
+  withStore,
   gitAdd,
   gitCommit,
   gitPush,
@@ -40,20 +40,13 @@ export default async function run(args: ParsedArgs): Promise<void> {
   }
 
   // Group projects by store repo so each store is cloned and pushed once.
-  const stores = new Map<string, string[]>();
-  for (const name of projectNames) {
-    try {
-      const r = resolveProjectConfig(config, name).remote;
-      const key = JSON.stringify(r); // any remote difference (host, branch, protocol, ...) means a separate store
-      stores.set(key, [...(stores.get(key) ?? []), name]);
-    } catch (err) {
-      logger.error(`Export failed for project "${name}"`, { error: String(err) });
-    }
-  }
+  const stores = groupByStore(config, projectNames, (name, err) =>
+    logger.error(`Export failed for project "${name}"`, { error: String(err) }),
+  );
 
   const accessDb = openAccessDb();
   try {
-    for (const names of stores.values()) {
+    for (const names of stores) {
       try {
         await exportStore(names, config, accessDb, args.dryRun ?? false);
       } catch (err) {
@@ -107,9 +100,7 @@ async function exportStore(
     return;
   }
 
-  // Removed in finally so scheduled runs don't leak temp dirs
-  const repoDir = await shallowClone(remote);
-  try {
+  await withStore(config, remote, async (repoDir) => {
     const exported: Exported[] = [];
     for (const name of projectNames) {
       try {
@@ -170,9 +161,7 @@ async function exportStore(
       logExport(accessDb, e.projectName, e.count, e.relativePath, pushedTo);
       console.log(`\nExport complete for "${e.projectName}": ${e.count} observations -> ${pushedTo}`);
     }
-  } finally {
-    rmSync(repoDir, { recursive: true, force: true });
-  }
+  });
 }
 
 /** Write the project's export (per global.exportMode) into the clone and commit it (no push). */

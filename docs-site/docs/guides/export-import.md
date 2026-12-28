@@ -77,3 +77,21 @@ Discovered projects export to the shared store as soon as their observations mat
 ## One checkout per store
 
 Projects that share a store repo are exported together: one clone, one push (or one PR/MR listing every project) per store. Each project still gets its own commit.
+
+`global.consistentStoreCheckout` controls where that copy lives:
+
+| Value | Behaviour |
+| --- | --- |
+| `true` (written by `mem-sync init`) | One checkout per store is kept in `~/.claude-mem-sync/repos/` and updated in place. `import --all` updates each store once. |
+| `false`, or absent (configs from before this setting) | A temporary clone is made and removed again: one per store for export, one per project for import. |
+
+```json
+{ "global": { "devName": "alice", "consistentStoreCheckout": true }, "projects": {} }
+```
+
+To switch an existing install, set the value and run any command; the first run clones the store. To go back, set it to `false` and delete `~/.claude-mem-sync/repos/`.
+
+- **Do not edit files in `repos/`.** Every run resets the checkout to the remote branch and discards everything else.
+- Commands that use the same checkout take turns. A command waits up to 10 minutes, then fails for that store; the next run catches up.
+- A damaged checkout is cloned again automatically. If the remote is unreachable, the run fails and the checkout is kept.
+- The dashboard keeps a separate checkout, because it stores rule feedback there.

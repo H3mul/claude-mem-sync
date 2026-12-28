@@ -291,6 +291,7 @@ Here's what a typical config looks like after the wizard:
     "mergeCapPerProject": 500,
     "exportSchedule": "friday:16:00",
     "exportMode": "snapshot",
+    "consistentStoreCheckout": true,
     "logLevel": "info",
     "profiles": { "enabled": false, "anonymizeOthers": true },
     "distillation": { "enabled": false, "allowExternalApi": false }
@@ -744,6 +745,7 @@ Created by `mem-sync init` or manually. See `templates/config.example.json` for 
 | `mergeCapPerProject` | number | `500` | Max observations in merged output |
 | `exportSchedule` | string | `"friday:16:00"` | Export schedule: `day:HH:MM` (weekday or `everyday`), `hourly`, or `hourly:MM` |
 | `exportMode` | `"snapshot"` \| `"delta"` | `"snapshot"` | `snapshot`: full filtered set, skipped when unchanged; `delta`: only observations not yet exported or merged |
+| `consistentStoreCheckout` | boolean | `false` when absent; `mem-sync init` writes `true` | `true`: keep one checkout per store in `~/.claude-mem-sync/repos/` and update it in place. `false`: use a temporary clone each time and remove it afterwards |
 | `logLevel` | string | `"info"` | Log verbosity |
 | `claudeMemDbPath` | string | `~/.claude-mem/claude-mem.db` | Path to claude-mem's database |
 | `autoDiscover` | boolean | `false` | Opt-in. Before `export`/`import` (without `--project`), add claude-mem projects found in the local DB (and, on import, in the store's `merged/`) to the config, copying the first enabled project's remote/export settings. Never removes projects |
@@ -1180,6 +1182,16 @@ Check your filter config. Use `mem-sync preview` to see what matches. All empty 
 ### "No changes for … since your last export. Nothing to push."
 
 Not an error: the observations matching your filters are identical to your newest contribution file, so no file and no commit were created. With `exportMode: "delta"` this message means nothing new since your last export or the merged file.
+
+### The temp directory is full of `claude-mem-sync-*` directories
+
+Up to v1.3.0, `import` and `profile` left their temporary clones behind. Current versions remove them, but not the ones that already exist. While no `mem-sync` command is running, delete the old ones (this matches only the 16-character names of temporary clones, not the dashboard's checkout, which can hold feedback):
+
+```bash
+find "${TMPDIR:-/tmp}" -maxdepth 1 -type d -regextype posix-extended -regex '.*/claude-mem-sync-[0-9a-f]{16}' -exec rm -rf {} +   # Linux
+```
+
+To stop cloning the store on every run, set `"consistentStoreCheckout": true` under `global`. To go back, set it to `false` and delete `~/.claude-mem-sync/repos/`.
 
 ### SSH export fails with "Permission denied (publickey)" or "Host key verification failed"
 

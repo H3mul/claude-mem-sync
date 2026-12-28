@@ -12,6 +12,10 @@ Run `mem-sync preview --project <name>` and inspect `types`, `keywords`, and `ta
 Not an error. The matching observations equal your newest contribution file, so no file and no commit were created. See `exportMode` in [Export and import](../guides/export-import.md).
 :::
 
+::: collapsible "Temp directory full of claude-mem-sync-* directories"
+Up to v1.3.0, `import` and `profile` left their temporary clones behind. Delete the old ones while no `mem-sync` command is running: only the names with 16 characters after `claude-mem-sync-`, because the 32-character one belongs to the dashboard and can hold feedback. Set `global.consistentStoreCheckout: true` to stop cloning on every run. See [One checkout per store](../guides/export-import.md#one-checkout-per-store).
+:::
+
 ::: collapsible "SSH export fails (publickey or host key)"
 Check `remote.protocol: "ssh"` and that `ssh -T git@<host>` works for the same user. Scheduled jobs cannot answer prompts: the host key must be in `~/.ssh/known_hosts`, and the key must be in an agent visible to the scheduler or have no passphrase.
 :::

@@ -1,10 +1,10 @@
 import { join } from "path";
 import { existsSync, readFileSync } from "fs";
 import { sha256 } from "../core/compat";
-import { loadConfig, resolveProjectConfig, getEnabledProjects } from "../core/config";
+import { loadConfig, resolveProjectConfig, getEnabledProjects, groupByStore } from "../core/config";
 import { openMemDbWritable, checkDuplicate, insertObservation, ensureSession, rebuildFts, runIntegrityCheck } from "../core/mem-db";
 import { openAccessDb, isFileImported, logImport } from "../core/access-db";
-import { shallowClone } from "../core/git";
+import { withStore } from "../core/git";
 import { EXPORT_JSON_VERSION } from "../core/constants";
 import { discoverProjects } from "../core/discover";
 import { logger } from "../core/logger";
@@ -22,13 +22,28 @@ export default async function run(args: ParsedArgs): Promise<void> {
 
   const accessDb = openAccessDb();
 
-  for (const projectName of projectNames) {
+  const onError = (projectName: string, err: unknown) =>
+    logger.error(`Import failed for project "${projectName}"`, { error: String(err) });
+
+  // Managed checkout: refresh each store once for all its projects. Temporary clones: one per project.
+  const groups = config.global.consistentStoreCheckout
+    ? groupByStore(config, projectNames, onError)
+    : projectNames.map((name) => [name]);
+
+  for (const names of groups) {
     try {
-      await importProject(projectName, config, accessDb);
-    } catch (err) {
-      logger.error(`Import failed for project "${projectName}"`, {
-        error: String(err),
+      const { remote } = resolveProjectConfig(config, names[0]);
+      await withStore(config, remote, async (repoDir) => {
+        for (const name of names) {
+          try {
+            importProject(name, config, accessDb, repoDir);
+          } catch (err) {
+            onError(name, err);
+          }
+        }
       });
+    } catch (err) {
+      names.forEach((name) => onError(name, err)); // the store itself was unavailable
     }
   }
 
@@ -45,20 +60,18 @@ function resolveProjectNames(
   return getEnabledProjects(config);
 }
 
-async function importProject(
+function importProject(
   projectName: string,
   config: ReturnType<typeof loadConfig>,
   accessDb: ReturnType<typeof openAccessDb>,
-): Promise<void> {
+  repoDir: string,
+): void {
   const resolved = resolveProjectConfig(config, projectName);
 
   logger.info(`Importing project "${projectName}"`, {
     memProject: resolved.memProject,
     remote: resolved.remote,
   });
-
-  // Clone/pull remote repo
-  const repoDir = await shallowClone(resolved.remote);
 
   // Read merged file
   const mergedPath = join(repoDir, "merged", projectName, "latest.json");

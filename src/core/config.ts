@@ -56,6 +56,24 @@ export function getEnabledProjects(config: Config): string[] {
     .map(([name]) => name);
 }
 
+/** Group projects that share a store; any remote difference (host, branch, protocol, ...) means a separate group. */
+export function groupByStore(
+  config: Config,
+  projectNames: string[],
+  onError: (projectName: string, err: unknown) => void,
+): string[][] {
+  const stores = new Map<string, string[]>();
+  for (const name of projectNames) {
+    try {
+      const key = JSON.stringify(resolveProjectConfig(config, name).remote);
+      stores.set(key, [...(stores.get(key) ?? []), name]);
+    } catch (err) {
+      onError(name, err);
+    }
+  }
+  return [...stores.values()];
+}
+
 export function validateScoringWeights(weights: { typeWeight: number; recencyWeight: number; thirdWeight: number }): void {
   const sum = weights.typeWeight + weights.recencyWeight + weights.thirdWeight;
   if (Math.abs(sum - 1.0) > 0.01) {

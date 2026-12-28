@@ -145,6 +145,7 @@ export default async function run(_args: ParsedArgs): Promise<void> {
         mergeCapPerProject: 500,
         exportSchedule: DEFAULT_EXPORT_SCHEDULE,
         exportMode: "snapshot",
+        consistentStoreCheckout: true,
         logLevel: "info",
         autoDiscover: false,
         contributionRetentionDays: 30,

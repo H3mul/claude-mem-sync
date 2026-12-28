@@ -10,6 +10,7 @@
     "mergeCapPerProject": 500,
     "exportSchedule": "friday:16:00",
     "exportMode": "snapshot",
+    "consistentStoreCheckout": true,
     "logLevel": "info",
     "claudeMemDbPath": "~/.claude-mem/claude-mem.db",
     "autoDiscover": false,

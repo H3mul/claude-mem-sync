@@ -12,12 +12,15 @@
 | `exportMode` | `snapshot` or `delta` | `snapshot` |
 | `autoDiscover` | boolean | `false` |
 | `discoverTemplate` | object: `{ remote, export }` | none (copies the first enabled project) |
+| `consistentStoreCheckout` | boolean | `false` when absent; `mem-sync init` writes `true` |
 
 With `hourly` or `hourly:MM`, export runs every hour at that minute (default `:00`) and import runs 30 minutes later. Re-run `mem-sync schedule install` after changing the schedule. An invalid schedule is rejected when the config is loaded.
 
 `exportMode` controls what each export writes; see [Export and import](../guides/export-import.md#what-an-export-contains).
 
 `autoDiscover` and `discoverTemplate` register new projects automatically; see [Auto-discovering projects](../guides/export-import.md#auto-discovering-projects).
+
+`consistentStoreCheckout` controls how commands get a local copy of a store; see [One checkout per store](../guides/export-import.md#one-checkout-per-store).
 
 ## Project fields
 

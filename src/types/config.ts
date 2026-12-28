@@ -85,6 +85,8 @@ export const GlobalConfigSchema = z.object({
       }
     }),
   exportMode: z.enum(["snapshot", "delta"]).default("snapshot"),
+  /** Absent means false, so upgrades keep temporary clones; `mem-sync init` writes true. */
+  consistentStoreCheckout: z.boolean().default(false),
   logLevel: z.enum(["debug", "info", "warn", "error"]).default(DEFAULT_LOG_LEVEL),
   claudeMemDbPath: z.string().default(DEFAULT_CLAUDE_MEM_DB),
   autoDiscover: z.boolean().default(false),

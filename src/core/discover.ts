@@ -1,9 +1,9 @@
-import { readdirSync, rmSync, existsSync, writeFileSync } from "fs";
+import { readdirSync, existsSync, writeFileSync } from "fs";
 import { join } from "path";
 import { CONFIG_PATH } from "./constants";
 import { getEnabledProjects } from "./config";
 import { openMemDb } from "./mem-db";
-import { shallowClone } from "./git";
+import { withStore } from "./git";
 import { logger } from "./logger";
 import type { Config } from "../types/config";
 
@@ -38,17 +38,15 @@ export async function discoverProjects(
   }
 
   if (opts.store) {
-    let dir: string | undefined;
     try {
-      dir = await shallowClone(tpl.remote);
-      const merged = join(dir, "merged");
-      if (existsSync(merged)) {
-        readdirSync(merged, { withFileTypes: true }).filter((d) => d.isDirectory()).forEach((d) => names.add(d.name));
-      }
+      await withStore(config, tpl.remote, async (dir) => {
+        const merged = join(dir, "merged");
+        if (existsSync(merged)) {
+          readdirSync(merged, { withFileTypes: true }).filter((d) => d.isDirectory()).forEach((d) => names.add(d.name));
+        }
+      });
     } catch (err) {
       logger.warn("Auto-discover: store scan failed", { error: String(err) });
-    } finally {
-      if (dir) rmSync(dir, { recursive: true, force: true });
     }
   }
 

@@ -23,6 +23,10 @@ export const CONFIG_DIR = join(homedir(), ".claude-mem-sync");
 export const CONFIG_PATH = join(CONFIG_DIR, "config.json");
 export const ACCESS_DB_PATH = join(CONFIG_DIR, "access.db");
 export const LOGS_DIR = join(CONFIG_DIR, "logs");
+/** Managed store checkouts (global.consistentStoreCheckout). Tool-owned: local edits are discarded. */
+export const REPOS_DIR = join(CONFIG_DIR, "repos");
+/** How long to wait for another mem-sync process using the same checkout. Env override is for tests. */
+export const STORE_LOCK_WAIT_MS = Number(process.env.MEM_SYNC_STORE_LOCK_WAIT_MS) || 10 * 60 * 1000;
 
 export const DEFAULT_CLAUDE_MEM_DB = join(homedir(), ".claude-mem", "claude-mem.db");
 
