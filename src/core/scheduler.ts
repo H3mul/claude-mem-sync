@@ -1,5 +1,5 @@
 import { homedir } from "os";
-import { join } from "path";
+import { join, posix } from "path";
 import { LOGS_DIR, CONFIG_DIR } from "./constants";
 
 // ---------------------------------------------------------------------------
@@ -38,7 +38,7 @@ export function parseSchedule(schedule: string): ParsedSchedule {
     return { dayOfWeek: null, hour: 0, minute, hourly: true };
   }
   if (parts.length !== 3) {
-    throw new Error(`Invalid schedule format: "${schedule}". Expected "day:HH:MM".`);
+    throw new Error(`Invalid schedule format: "${schedule}". Expected "day:HH:MM", "hourly" or "hourly:MM".`);
   }
 
   const [dayStr, hourStr, minuteStr] = parts;
@@ -375,29 +375,63 @@ const SYSTEMD_DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 /** systemd OnCalendar expression for a schedule entry. */
 export function toOnCalendar(sched: ParsedSchedule | MaintenanceSchedule): string {
-  const time = `${String(sched.hour).padStart(2, "0")}:${String(sched.minute).padStart(2, "0")}:00`;
+  const mm = String(sched.minute).padStart(2, "0");
+  const time = `${String(sched.hour).padStart(2, "0")}:${mm}:00`;
   if ("frequency" in sched) {
     // biweekly is treated as weekly, same as the other backends
     return sched.frequency === "monthly"
       ? `*-*-${String(sched.dayOfMonth).padStart(2, "0")} ${time}`
       : `Sun *-*-* ${time}`;
   }
-  if (sched.hourly) return `*-*-* *:${String(sched.minute).padStart(2, "0")}:00`;
+  if (sched.hourly) return `*-*-* *:${mm}:00`;
   return sched.dayOfWeek === null
     ? `*-*-* ${time}`
     : `${SYSTEMD_DAYS[sched.dayOfWeek]} *-*-* ${time}`;
 }
 
-export function generateSystemdService(entry: ScheduleEntry): string {
-  // ExecStart needs an absolute path; env resolves mem-sync from the user manager's PATH
+export interface SystemdServiceOptions {
+  /**
+   * Absolute argv prefix for ExecStart, e.g. [runtime, cli.js] of the install that
+   * ran `schedule install`. Pinned instead of a PATH lookup, so a project-local
+   * `node_modules/.bin/mem-sync` on the caller's PATH can never be persisted.
+   */
+  execArgv?: string[];
+  /** PATH for the unit (the user manager does not load the shell profile). */
+  pathEnv?: string;
+}
+
+/** systemd expands % specifiers in unit files; a literal % must be written as %%. */
+function escapeSystemd(value: string): string {
+  return value.replace(/%/g, "%%");
+}
+
+/** Quote an ExecStart word when needed (systemd splits on whitespace, honours "..."). */
+function quoteExecArg(arg: string): string {
+  const escaped = escapeSystemd(arg);
+  if (!/[\s"\\]/.test(arg)) return escaped;
+  return `"${escaped.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
+}
+
+/** PATH for systemd units: the JS runtime's dir first (so git/gh hooks find it), then system dirs. */
+export function buildSystemdPath(runtimePath: string): string {
+  const dirs = [posix.dirname(runtimePath), "/usr/local/bin", "/usr/bin", "/bin"];
+  return [...new Set(dirs)].join(":");
+}
+
+export function generateSystemdService(entry: ScheduleEntry, options: SystemdServiceOptions = {}): string {
+  // ExecStart needs an absolute path: prefer the install pinned by `schedule install`,
+  // otherwise let env resolve mem-sync from the unit's PATH.
+  const argv = [...(options.execArgv ?? ["/usr/bin/env", entry.command]), ...entry.args];
+  const env = options.pathEnv ? `Environment=PATH=${escapeSystemd(options.pathEnv)}\n` : "";
+  const log = escapeSystemd(entry.logFile);
   return `[Unit]
 Description=${entry.name}
 
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/env ${entry.command} ${entry.args.join(" ")}
-StandardOutput=append:${entry.logFile}
-StandardError=append:${entry.logFile}
+${env}ExecStart=${argv.map(quoteExecArg).join(" ")}
+StandardOutput=append:${log}
+StandardError=append:${log}
 `;
 }
 
@@ -413,4 +447,16 @@ Persistent=true
 [Install]
 WantedBy=timers.target
 `;
+}
+
+/**
+ * Drop every mem-sync line from a crontab. Used both by `schedule remove` and when
+ * `schedule install` migrates a Linux host from cron to systemd timers, so jobs
+ * never run twice.
+ */
+export function stripMemSyncCronLines(crontab: string): { kept: string; removed: number } {
+  const lines = crontab.split("\n");
+  const kept = lines.filter((line) => !line.includes("mem-sync"));
+  const removed = lines.filter((line) => line.includes("mem-sync")).length;
+  return { kept: kept.join("\n").trim(), removed };
 }

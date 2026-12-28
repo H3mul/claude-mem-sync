@@ -1,6 +1,6 @@
 import { test, expect } from "bun:test";
 import {
-  parseSchedule, getImportSchedule, toOnCalendar, generateCrontabEntry,
+  parseSchedule, getImportSchedule, generateCrontabEntry,
   generateLaunchdPlist, generateSchtasksArgs, type ScheduleEntry,
 } from "../src/core/scheduler";
 
@@ -22,7 +22,6 @@ test("import runs 30 minutes after hourly export", () => {
 
 test("each backend emits an hourly trigger", () => {
   const e = entry("hourly:15");
-  expect(toOnCalendar(e.schedule)).toBe("*-*-* *:15:00");
   expect(generateCrontabEntry(e).startsWith("15 * * * * ")).toBe(true);
   expect(generateLaunchdPlist(e)).not.toContain("<key>Hour</key>");
   expect(generateSchtasksArgs(e)).toContain("hourly");

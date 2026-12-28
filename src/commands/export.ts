@@ -2,9 +2,9 @@ import { join } from "path";
 import { mkdirSync, writeFileSync, rmSync } from "fs";
 import { loadConfig, resolveProjectConfig, getEnabledProjects } from "../core/config";
 import { openMemDb, queryObservations, epochToIsoString } from "../core/mem-db";
-import { openAccessDb, logExport, markSynced, getSyncedKeys } from "../core/access-db";
+import { openAccessDb, logExport } from "../core/access-db";
 import { matchesFilter } from "../core/filter";
-import { newSinceLastExport, obsKey } from "../core/export-delta";
+import { selectForExport } from "../core/export-delta";
 import {
   shallowClone,
   gitAdd,
@@ -28,11 +28,10 @@ interface Exported {
   projectName: string;
   count: number;
   relativePath: string;
-  keys: string[];
 }
 
 export default async function run(args: ParsedArgs): Promise<void> {
-  const config = await discoverProjects(loadConfig(), { skip: !!args.project, store: false });
+  const config = await discoverProjects(loadConfig(), { skip: !!args.project, store: false, dryRun: args.dryRun });
   const projectNames = args.project ? [args.project] : getEnabledProjects(config);
 
   if (projectNames.length === 0) {
@@ -45,7 +44,7 @@ export default async function run(args: ParsedArgs): Promise<void> {
   for (const name of projectNames) {
     try {
       const r = resolveProjectConfig(config, name).remote;
-      const key = [r.type, r.host ?? "", r.repo, r.branch, r.protocol, r.autoMerge].join("|");
+      const key = JSON.stringify(r); // any remote difference (host, branch, protocol, ...) means a separate store
       stores.set(key, [...(stores.get(key) ?? []), name]);
     } catch (err) {
       logger.error(`Export failed for project "${name}"`, { error: String(err) });
@@ -114,7 +113,7 @@ async function exportStore(
     const exported: Exported[] = [];
     for (const name of projectNames) {
       try {
-        const e = await stageProject(name, config, repoDir, accessDb);
+        const e = await stageProject(name, config, repoDir);
         if (e) exported.push(e);
       } catch (err) {
         logger.error(`Export failed for project "${name}"`, { error: String(err) });
@@ -169,20 +168,18 @@ async function exportStore(
 
     for (const e of exported) {
       logExport(accessDb, e.projectName, e.count, e.relativePath, pushedTo);
-      markSynced(accessDb, e.projectName, e.keys); // only after a successful push
-      console.log(`\nExport complete for "${e.projectName}": ${e.count} new observations -> ${pushedTo}`);
+      console.log(`\nExport complete for "${e.projectName}": ${e.count} observations -> ${pushedTo}`);
     }
   } finally {
     rmSync(repoDir, { recursive: true, force: true });
   }
 }
 
-/** Write the project's new observations into the clone and commit them (no push). */
+/** Write the project's export (per global.exportMode) into the clone and commit it (no push). */
 async function stageProject(
   projectName: string,
   config: Config,
   repoDir: string,
-  accessDb: ReturnType<typeof openAccessDb>,
 ): Promise<Exported | null> {
   const { resolved, filtered } = loadFiltered(projectName, config);
 
@@ -192,14 +189,15 @@ async function stageProject(
   }
 
   const devDir = join(repoDir, "contributions", projectName, config.global.devName);
-  const delta = newSinceLastExport(
+  // snapshot (default): full set, skipped only if unchanged; delta: only what is new
+  const delta = selectForExport(
+    config.global.exportMode,
     devDir,
     join(repoDir, "merged", projectName, "latest.json"),
     filtered,
-    getSyncedKeys(accessDb, projectName),
   );
   if (delta.length === 0) {
-    console.log(`\nNo new observations for "${projectName}". Nothing to push.`);
+    console.log(`\nNo changes for "${projectName}" since your last export. Nothing to push.`);
     return null;
   }
 
@@ -231,7 +229,7 @@ async function stageProject(
     `mem-sync: export ${delta.length} observations from ${config.global.devName} (${projectName})`,
   );
 
-  return { projectName, count: delta.length, relativePath, keys: delta.map(obsKey) };
+  return { projectName, count: delta.length, relativePath };
 }
 
 function formatTimestamp(date: Date): string {
