@@ -1,5 +1,5 @@
-import { mkdirSync, writeFileSync } from "fs";
-import { join } from "path";
+import { existsSync, mkdirSync, realpathSync, writeFileSync } from "fs";
+import { isAbsolute, join } from "path";
 import { homedir } from "os";
 import { spawnCommand, spawnWithStdin } from "../core/compat";
 import { loadConfig } from "../core/config";
@@ -10,6 +10,8 @@ import {
   generateCrontabEntries,
   generateSystemdService,
   generateSystemdTimer,
+  buildSystemdPath,
+  stripMemSyncCronLines,
   generateLaunchdPlist,
   generateSchtasksArgs,
 } from "../core/scheduler";
@@ -45,8 +47,22 @@ async function installSystemd(entries: ReturnType<typeof getDefaultEntries>): Pr
   const unitDir = join(homedir(), ".config", "systemd", "user");
   mkdirSync(unitDir, { recursive: true });
 
+  // The user manager does not load the shell profile, so ~/.bun/bin or nvm/npm
+  // global bins are usually missing from its PATH. Pin the install that is running
+  // right now (runtime + CLI script) instead of looking mem-sync up on the caller's
+  // PATH, which could resolve to a project-local node_modules/.bin/mem-sync.
+  const execArgv = pinnedExecArgv();
+  if (!execArgv) {
+    logger.warn("Could not determine the running mem-sync install; units will use `/usr/bin/env mem-sync`.");
+  }
+  const pathEnv = buildSystemdPath(process.execPath);
+
   for (const entry of entries) {
-    writeFileSync(join(unitDir, `${entry.name}.service`), generateSystemdService(entry), "utf-8");
+    writeFileSync(
+      join(unitDir, `${entry.name}.service`),
+      generateSystemdService(entry, { execArgv, pathEnv }),
+      "utf-8",
+    );
     writeFileSync(join(unitDir, `${entry.name}.timer`), generateSystemdTimer(entry), "utf-8");
   }
 
@@ -57,26 +73,37 @@ async function installSystemd(entries: ReturnType<typeof getDefaultEntries>): Pr
     else console.log(`Enabled systemd timer: ${entry.name}.timer`);
   }
 
+  // Migrating from cron: drop the old entries so jobs don't run twice.
+  const crontab = await spawnCommand(["crontab", "-l"]).catch(() => null);
+  if (crontab && crontab.exitCode === 0) {
+    const { kept, removed } = stripMemSyncCronLines(crontab.stdout);
+    if (removed > 0) {
+      await spawnWithStdin(["crontab", "-"], kept ? `${kept}\n` : "");
+      console.log(`Removed ${removed} old mem-sync cron line(s): now handled by systemd.`);
+    }
+  }
+
   console.log("\nScheduled tasks installed via systemd user timers.");
   console.log("List: systemctl --user list-timers 'claude-mem-sync-*'");
+  console.log("Tip: run `loginctl enable-linger $USER` so timers also fire while you are logged out.");
   console.log("Note: git over SSH needs SSH_AUTH_SOCK (or a passphrase-less key) in the user manager.");
 }
 
 async function installCron(entries: ReturnType<typeof getDefaultEntries>): Promise<void> {
   const crontab = generateCrontabEntries(entries);
 
-  // Read existing crontab
-  const result = await spawnCommand(["crontab", "-l"]);
-  const existing = result.stdout;
+  // Read existing crontab ("no crontab for user" exits non-zero with empty stdout: fine)
+  const result = await spawnCommand(["crontab", "-l"]).catch(() => null);
+  if (!result) {
+    logger.error(
+      "Neither a systemd user session nor the crontab command is available. " +
+        "Install cron (or enable systemd user services) and re-run `mem-sync schedule install`.",
+    );
+    process.exit(1);
+  }
 
   // Remove old entries
-  const filtered = existing
-    .split("\n")
-    .filter((line) => {
-      return !line.includes("claude-mem-sync") && !line.includes("mem-sync");
-    })
-    .join("\n")
-    .trim();
+  const { kept: filtered } = stripMemSyncCronLines(result.stdout);
 
   const newCrontab = filtered ? `${filtered}\n${crontab}\n` : `${crontab}\n`;
 
@@ -123,4 +150,11 @@ async function installSchtasks(entries: ReturnType<typeof getDefaultEntries>): P
   }
 
   console.log("\nScheduled tasks installed via Task Scheduler.");
+}
+
+/** [runtime, cli script] of the running process, as absolute real paths, or undefined. */
+function pinnedExecArgv(): string[] | undefined {
+  const script = process.argv[1];
+  if (!script || !isAbsolute(script) || !existsSync(script)) return undefined;
+  return [process.execPath, realpathSync(script)];
 }

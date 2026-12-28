@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { parseSchedule } from "../core/scheduler";
 import {
   DEFAULT_MERGE_CAP,
   DEFAULT_PRUNE_OLDER_THAN_DAYS,
@@ -73,7 +74,19 @@ export const GlobalConfigSchema = z.object({
   maintenancePruneOlderThanDays: z.number().int().positive().default(DEFAULT_PRUNE_OLDER_THAN_DAYS),
   maintenancePruneScoreThreshold: z.number().min(0).max(1).default(DEFAULT_PRUNE_SCORE_THRESHOLD),
   mergeCapPerProject: z.number().int().positive().default(DEFAULT_MERGE_CAP),
-  exportSchedule: z.string().default(DEFAULT_EXPORT_SCHEDULE),
+  exportSchedule: z
+    .string()
+    .default(DEFAULT_EXPORT_SCHEDULE)
+    .superRefine((value, ctx) => {
+      try {
+        parseSchedule(value);
+      } catch (err) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: (err as Error).message });
+      }
+    }),
+  exportMode: z.enum(["snapshot", "delta"]).default("snapshot"),
+  /** Absent means false, so upgrades keep temporary clones; `mem-sync init` writes true. */
+  consistentStoreCheckout: z.boolean().default(false),
   logLevel: z.enum(["debug", "info", "warn", "error"]).default(DEFAULT_LOG_LEVEL),
   claudeMemDbPath: z.string().default(DEFAULT_CLAUDE_MEM_DB),
   autoDiscover: z.boolean().default(false),

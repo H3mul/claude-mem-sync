@@ -124,3 +124,42 @@ describe("getEnabledProjects", () => {
     expect(enabled).toEqual(["a", "c"]);
   });
 });
+
+describe("global.exportMode and exportSchedule validation", () => {
+  const base = (global: object) => ({
+    global: { devName: "alice", ...global },
+    projects: { p: { remote: { repo: "o/r" } } },
+  });
+
+  test("exportMode defaults to snapshot and accepts delta", () => {
+    expect(parseConfig(base({})).global.exportMode).toBe("snapshot");
+    expect(parseConfig(base({ exportMode: "delta" })).global.exportMode).toBe("delta");
+    expect(() => parseConfig(base({ exportMode: "full" }))).toThrow();
+  });
+
+  test("exportSchedule is validated at load time", () => {
+    expect(parseConfig(base({ exportSchedule: "hourly:15" })).global.exportSchedule).toBe("hourly:15");
+    expect(parseConfig(base({ exportSchedule: "everyday:09:30" })).global.exportSchedule).toBe("everyday:09:30");
+    expect(() => parseConfig(base({ exportSchedule: "hourly:75" }))).toThrow();
+    expect(() => parseConfig(base({ exportSchedule: "someday:25:00" }))).toThrow();
+  });
+});
+
+describe("global.consistentStoreCheckout", () => {
+  const parse = (global: Record<string, unknown>) => parseConfig({ global: { devName: "alice", ...global }, projects: {} });
+
+  test("is false when absent, so upgrades keep temporary clones", () => {
+    expect(parse({}).global.consistentStoreCheckout).toBe(false);
+  });
+
+  test("accepts booleans only", () => {
+    expect(parse({ consistentStoreCheckout: true }).global.consistentStoreCheckout).toBe(true);
+    expect(parse({ consistentStoreCheckout: false }).global.consistentStoreCheckout).toBe(false);
+    expect(() => parse({ consistentStoreCheckout: "yes" })).toThrow(/consistentStoreCheckout/);
+  });
+
+  test("is on in the example config", async () => {
+    const example = await Bun.file(new URL("../templates/config.example.json", import.meta.url)).json();
+    expect(parseConfig(example).global.consistentStoreCheckout).toBe(true);
+  });
+});

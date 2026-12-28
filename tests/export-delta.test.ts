@@ -2,8 +2,7 @@ import { test, expect } from "bun:test";
 import { mkdtempSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
-import { newSinceLastExport, obsKey } from "../src/core/export-delta";
-import { openAccessDb, markSynced, getSyncedKeys } from "../src/core/access-db";
+import { newSinceLastExport, selectForExport } from "../src/core/export-delta";
 import type { Observation } from "../src/types/observation";
 
 const o = (title: string): Observation => ({
@@ -28,17 +27,28 @@ test("observations in merged/latest.json count as known even if the last file is
   expect(newSinceLastExport(join(dir, "none"), merged, [o("A"), o("B")]).map((x) => x.title)).toEqual(["B"]);
 });
 
-test("locally synced keys are known even when absent from merged and the last file (cap-evicted)", () => {
+test("snapshot mode exports the full set, but nothing when it equals the newest file", () => {
   const dir = mkdtempSync(join(tmpdir(), "ed-"));
-  const synced = new Set([obsKey(o("evicted"))]);
-  expect(newSinceLastExport(join(dir, "none"), join(dir, "none.json"), [o("evicted"), o("fresh")], synced).map((x) => x.title)).toEqual(["fresh"]);
+  const merged = join(mkdtempSync(join(tmpdir(), "merged-")), "latest.json");
+  writeFileSync(merged, JSON.stringify({ observations: [o("A"), o("B")] }));
+  writeFileSync(join(dir, "2026-01-02T00-00-00.json"), JSON.stringify({ observations: [o("A"), o("B")] }));
+
+  // unchanged (order does not matter) -> skip
+  expect(selectForExport("snapshot", dir, merged, [o("B"), o("A")])).toEqual([]);
+  // something new -> full snapshot, including what merged already has (keeps passive diffusion)
+  expect(selectForExport("snapshot", dir, merged, [o("A"), o("B"), o("C")]).map((x) => x.title)).toEqual([
+    "A", "B", "C",
+  ]);
+  // something removed locally -> still a change -> full snapshot
+  expect(selectForExport("snapshot", dir, merged, [o("A")]).map((x) => x.title)).toEqual(["A"]);
+  // no previous contribution -> full snapshot
+  expect(selectForExport("snapshot", join(dir, "none"), merged, [o("A")]).length).toBe(1);
 });
 
-test("synced keys persist per project in the access DB", () => {
-  const db = openAccessDb(join(mkdtempSync(join(tmpdir(), "ad-")), "access.db"));
-  markSynced(db, "p", ["k1", "k2"]);
-  markSynced(db, "p", ["k1"]); // idempotent
-  expect([...getSyncedKeys(db, "p")].sort()).toEqual(["k1", "k2"]);
-  expect(getSyncedKeys(db, "other").size).toBe(0);
-  db.close();
+test("delta mode skips the newest file and merged/latest.json", () => {
+  const dir = mkdtempSync(join(tmpdir(), "ed-"));
+  const merged = join(mkdtempSync(join(tmpdir(), "merged-")), "latest.json");
+  writeFileSync(merged, JSON.stringify({ observations: [o("A")] }));
+  writeFileSync(join(dir, "2026-01-02T00-00-00.json"), JSON.stringify({ observations: [o("B")] }));
+  expect(selectForExport("delta", dir, merged, [o("A"), o("B"), o("C")]).map((x) => x.title)).toEqual(["C"]);
 });
